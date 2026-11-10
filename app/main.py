@@ -17,10 +17,14 @@ def _upgrade_schema() -> None:
     Create missing tables, and add columns introduced after the first release to existing
     Postgres tables. (Alembic migrations will replace this before production.)
     """
-    Base.metadata.create_all(bind=db.engine)
-    if db.engine.dialect.name == "postgresql":
-        with db.engine.begin() as conn:
-            conn.execute(text("ALTER TABLE customers ADD COLUMN IF NOT EXISTS default_address VARCHAR(255)"))
+    if db.engine.dialect.name != "postgresql":
+        Base.metadata.create_all(bind=db.engine)
+        return
+    with db.engine.begin() as conn:
+        # Several app workers start at once: an advisory lock makes them run this one at a time.
+        conn.execute(text("SELECT pg_advisory_xact_lock(724001)"))
+        Base.metadata.create_all(bind=conn)
+        conn.execute(text("ALTER TABLE customers ADD COLUMN IF NOT EXISTS default_address VARCHAR(255)"))
 
 
 @asynccontextmanager

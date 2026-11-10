@@ -1,0 +1,57 @@
+# Production stack for one cloud server (e.g. AWS EC2):
+#   caddy  - public HTTPS on ports 80/443, automatic free certificate (Let's Encrypt)
+#   app    - the FastAPI app (Twilio webhooks + AI agent)
+#   db     - PostgreSQL with data stored in a Docker volume
+#
+# Start:   docker compose -f docker-compose.prod.yml up -d --build
+# Logs:    docker compose -f docker-compose.prod.yml logs -f app
+#
+# Settings come from .env on the server (see .env.example). DOMAIN must be set,
+# e.g. DOMAIN=3.85.12.34.sslip.io and PUBLIC_BASE_URL=https://3.85.12.34.sslip.io
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: db          # the database container (overrides DB_HOST in .env)
+      DB_PORT: "5432"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
