@@ -30,7 +30,9 @@ class Settings(BaseSettings):
     #   LLM_PROVIDER=groq   + GROQ_API_KEY    (free tier, fast)   e.g. LLM_MODEL=qwen/qwen3.8-27b
     #   LLM_PROVIDER=openai + OPENAI_API_KEY                      e.g. LLM_MODEL=gpt-4o-mini
     LLM_PROVIDER: str = "groq"
-    LLM_MODEL: str = "qwen/qwen3.8-27b"
+    LLM_MODEL: str = "openai/gpt-oss-120b"
+    # Tried in order when the main model fails (e.g. free-tier daily limit reached). Empty = no fallback.
+    LLM_FALLBACK_MODELS: str = "openai/gpt-oss-20b,qwen/qwen3.8-27b"
     GROQ_API_KEY: str | None = None
     OPENAI_API_KEY: str | None = None
 

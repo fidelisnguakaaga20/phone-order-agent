@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.models.conversation import ConversationSession
 from app.models.customer import Customer
 from app.models.order import Order, OrderItem, OrderStatus
-from app.services.menu_service import find_menu_item, menu_as_text
+from app.services.menu_service import find_menu_item
 from app.services.name_matching import name_similarity
 from app.services.order_service import create_draft_order, log_event
 
@@ -83,12 +83,8 @@ def past_orders(db: Session, customer: Customer, limit: int = 3) -> list[Order]:
 
 
 def build_tools(ctx: OrderContext) -> list[StructuredTool]:
-    def get_menu() -> str:
-        """Get the full menu with categories and prices."""
-        return menu_as_text(ctx.menu)
-
     def add_item(item_name: str, quantity: int = 1) -> str:
-        """Add a menu item to the current order. Use the item name the customer said; it is matched to the menu."""
+        """Add a menu item to the order (name as the customer said it)."""
         if quantity < 1 or quantity > 50:
             return "Quantity must be between 1 and 50."
         item = find_menu_item(ctx.menu, item_name)
@@ -106,7 +102,7 @@ def build_tools(ctx: OrderContext) -> list[StructuredTool]:
         return f"Added {quantity} x {item['name']}.\nCurrent order:\n{order_summary(order)}"
 
     def remove_item(item_name: str, quantity: int = 0) -> str:
-        """Remove a menu item from the order. quantity=0 removes all of that item."""
+        """Remove an item; quantity=0 removes all of it."""
         order = ctx.order(create=False)
         item = find_menu_item(ctx.menu, item_name)
         if not order or not item:
@@ -123,7 +119,7 @@ def build_tools(ctx: OrderContext) -> list[StructuredTool]:
         return f"'{item['name']}' is not in the order."
 
     def set_item_quantity(item_name: str, quantity: int) -> str:
-        """Set the exact quantity of an item already in the order (0 removes it)."""
+        """Set the exact quantity of an item (0 removes it)."""
         if quantity <= 0:
             return remove_item(item_name, 0)
         order = ctx.order(create=False)
@@ -139,7 +135,7 @@ def build_tools(ctx: OrderContext) -> list[StructuredTool]:
         return add_item(item_name, quantity)
 
     def set_delivery_address(address: str) -> str:
-        """Set the delivery address for this order, exactly as the customer confirmed it."""
+        """Set the delivery address."""
         address = " ".join((address or "").split())
         if len(address) < 5:
             return "That address looks incomplete. Ask for the full delivery address."
@@ -150,13 +146,13 @@ def build_tools(ctx: OrderContext) -> list[StructuredTool]:
         return f"Delivery address set to: {address}"
 
     def use_saved_address() -> str:
-        """Use the delivery address saved on the customer's profile."""
+        """Use the customer's saved address."""
         if not ctx.customer.default_address:
             return "No saved address on file. Ask for the delivery address."
         return set_delivery_address(ctx.customer.default_address)
 
     def set_payment_method(method: str) -> str:
-        """Set the payment method: cash, card or transfer."""
+        """Set payment: cash, card or transfer."""
         m = (method or "").strip().lower()
         m = {"pos": "card", "credit card": "card", "debit card": "card", "bank transfer": "transfer"}.get(m, m)
         if m not in PAYMENT_METHODS:
@@ -168,7 +164,7 @@ def build_tools(ctx: OrderContext) -> list[StructuredTool]:
         return f"Payment method set to {m}."
 
     def check_customer_name(spoken_name: str) -> str:
-        """Compare the name the customer gave with the name registered for this phone number (sounds-alike match)."""
+        """Check the name the caller gave against the name registered on this phone (sounds-alike)."""
         registered = ctx.customer.name
         if not registered:
             return ("No name is registered for this phone number. Confirm the spelling with the customer "
@@ -179,17 +175,12 @@ def build_tools(ctx: OrderContext) -> list[StructuredTool]:
             return f"MATCH: the registered name is '{registered}'. Greet them by this name."
         if score >= 0.7:
             return (f"POSSIBLE MATCH: registered name is '{registered}'. Ask: 'Is that {registered}?' "
-                    "If yes, treat it as a match by calling confirm_registered_name.")
+                    f"If yes, call register_customer_name with '{registered}'.")
         return (f"NO MATCH: this phone number is registered to '{registered}'. Ask if they are a different person. "
                 "If so, ask them to spell their full name and call register_customer_name.")
 
-    def confirm_registered_name() -> str:
-        """Call when the customer confirms they are the person registered on this phone number."""
-        ctx.name_checked = True
-        return f"Confirmed: customer is {ctx.customer.name}."
-
     def register_customer_name(full_name: str) -> str:
-        """Save the customer's full name (only after they confirmed or spelled it)."""
+        """Save the customer's full name (after confirming the spelling)."""
         full_name = " ".join((full_name or "").split()).title()
         if len(full_name) < 2:
             return "Name is too short. Ask for the full name."
@@ -199,15 +190,8 @@ def build_tools(ctx: OrderContext) -> list[StructuredTool]:
         ctx.changed()
         return f"Name saved: {full_name}."
 
-    def get_order_history() -> str:
-        """List the customer's most recent confirmed orders."""
-        orders = past_orders(ctx.db, ctx.customer)
-        if not orders:
-            return "No previous orders."
-        return "\n\n".join(f"Order #{o.id}:\n{order_summary(o)}" for o in orders)
-
     def repeat_last_order() -> str:
-        """Copy the items (and address/payment) of the customer's last confirmed order into the current order."""
+        """Copy the customer's last order into the current order."""
         last = next(iter(past_orders(ctx.db, ctx.customer, 1)), None)
         if not last:
             return "No previous order to repeat."
@@ -223,15 +207,8 @@ def build_tools(ctx: OrderContext) -> list[StructuredTool]:
         ctx.changed()
         return f"Copied last order.\nCurrent order:\n{order_summary(order)}"
 
-    def view_current_order() -> str:
-        """Show the current order with total, address and payment."""
-        return order_summary(ctx.order(create=False))
-
     def send_order_for_confirmation() -> str:
-        """
-        Call ONLY when items, delivery address, payment method and the customer's name are all known
-        and the customer has agreed to the order. Sends the summary for a YES/NO confirmation.
-        """
+        """Send the order summary for YES/NO. Call as soon as items, address, payment and name are set and the customer has nothing to add."""
         order = ctx.order(create=False)
         missing = []
         if not order or not order.items:
@@ -249,8 +226,7 @@ def build_tools(ctx: OrderContext) -> list[StructuredTool]:
         return "Summary sent to the customer for YES/NO confirmation.\n" + order_summary(order)
 
     funcs = [
-        get_menu, add_item, remove_item, set_item_quantity, set_delivery_address, use_saved_address,
-        set_payment_method, check_customer_name, confirm_registered_name, register_customer_name,
-        get_order_history, repeat_last_order, view_current_order, send_order_for_confirmation,
+        add_item, remove_item, set_item_quantity, set_delivery_address, use_saved_address, set_payment_method,
+        check_customer_name, register_customer_name, repeat_last_order, send_order_for_confirmation,
     ]
     return [StructuredTool.from_function(f) for f in funcs]

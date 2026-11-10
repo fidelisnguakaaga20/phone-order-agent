@@ -162,6 +162,7 @@ def test_cannot_send_summary_with_missing_details(client):
     ("yes", "yes"), ("Yes that's correct", "yes"), ("ok confirm", "yes"), ("yeah go ahead", "yes"),
     ("Yep!", "yes"), ("no", "no"), ("No thanks", "no"), ("cancel it", "no"),
     ("yes but add a coke", None), ("no, change the address", None), ("actually make it three", None),
+    ("no that's everything", None), ("no, nothing else", None), ("cancel the order", "no"), ("no I don't want it", "no"),
     ("what time will it arrive?", None),
 ])
 def test_intent_parsing(answer, expected):

@@ -19,7 +19,13 @@ def main() -> None:
     p.add_argument("--channel", choices=["whatsapp", "voice"], default="whatsapp")
     p.add_argument("--db", action="store_true", help="use the real database instead of a throwaway one")
     p.add_argument("--script", nargs="*", help="messages to send in order, instead of typing")
+    p.add_argument("--debug", action="store_true", help="print every tool call and agent error")
     args = p.parse_args()
+
+    import logging
+    if args.debug:
+        logging.basicConfig(level=logging.WARNING, format="       [%(name)s] %(message)s")
+        logging.getLogger("agent").setLevel(logging.INFO)
 
     import app.core.db as dbm
     if not args.db:

@@ -24,7 +24,7 @@ from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import tools_condition
 from sqlalchemy.orm import Session
 
-from app.agent.llm import get_chat_model
+from app.agent.llm import get_chat_models
 from app.agent.prompt import build_system_prompt
 from app.agent.tools import OrderContext, build_tools, order_summary
 from app.core.config import settings
@@ -42,11 +42,14 @@ AWAITING_CONFIRMATION = "AWAITING_CONFIRMATION"
 ASK_SAVE_ADDRESS = "ASK_SAVE_ADDRESS"
 DONE = "DONE"
 
-MAX_HUMAN_TURNS_KEPT = 15
+MAX_HUMAN_TURNS_KEPT = 10
+FULL_DETAIL_TURNS = 2
 
 YES_FIRST_WORDS = {"yes", "y", "yeah", "yea", "yep", "yup", "ya", "sure", "ok", "okay", "correct", "confirm",
                    "confirmed", "absolutely", "definitely", "perfect"}
 NO_FIRST_WORDS = {"no", "n", "nope", "nah", "cancel"}
+NO_ONLY_WORDS = NO_FIRST_WORDS | {"thanks", "thank", "you", "please", "it", "the", "my", "order", "that",
+                                  "i", "don't", "dont", "want", "do", "not", "anymore", "sorry"}
 # Words that mean "yes/no, BUT change something" -> not a plain answer, let the agent handle it
 CHANGE_WORDS = {"but", "change", "add", "remove", "instead", "actually", "without", "except", "wrong",
                 "different", "update", "edit", "replace", "more", "less", "also", "plus", "make"}
@@ -71,7 +74,9 @@ def _intent(text: str) -> str | None:
         return None
     if words[0] in YES_FIRST_WORDS or words[:2] == ["go", "ahead"]:
         return "yes"
-    if words[0] in NO_FIRST_WORDS or "cancel" in words:
+    # NO only when the whole message is a refusal ("no", "no thanks", "cancel the order").
+    # "no that's everything" / "no, nothing else" mean "nothing to add", not "cancel".
+    if (words[0] in NO_FIRST_WORDS or "cancel" in words) and set(words) <= NO_ONLY_WORDS:
         return "no"
     return None
 
@@ -113,10 +118,21 @@ def _load_messages(session: ConversationSession) -> list[BaseMessage]:
 
 
 def _save_messages(session: ConversationSession, messages: list[BaseMessage]) -> None:
-    """Keep the last N customer turns; always start at a customer message so tool calls stay paired."""
+    """
+    Keep the history small (every token is sent to the AI on every step):
+    - only the last MAX_HUMAN_TURNS_KEPT customer turns, starting at a customer message;
+    - older turns keep just what was said (tool calls/results dropped: the current order
+      is already in the system prompt). The last FULL_DETAIL_TURNS turns are kept in full.
+    """
     human_idx = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
     if len(human_idx) > MAX_HUMAN_TURNS_KEPT:
         messages = messages[human_idx[-MAX_HUMAN_TURNS_KEPT]:]
+        human_idx = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+    if len(human_idx) > FULL_DETAIL_TURNS:
+        cut = human_idx[-FULL_DETAIL_TURNS]
+        older = [m for m in messages[:cut]
+                 if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and not m.tool_calls and m.content)]
+        messages = older + messages[cut:]
     session.messages_json = json.dumps(messages_to_dict(messages))
 
 
@@ -135,17 +151,35 @@ def run_agent(ctx: OrderContext, history: list[BaseMessage]) -> list[BaseMessage
     """
     tools = build_tools(ctx)
     by_name = {t.name: t for t in tools}
-    model = get_chat_model().bind_tools(tools)
+    bound = [m.bind_tools(tools) for m in get_chat_models()]
+    model = bound[0].with_fallbacks(bound[1:]) if len(bound) > 1 else bound[0]
     system = SystemMessage(content=build_system_prompt(ctx))
 
     def call_model(state: MessagesState):
-        return {"messages": [model.invoke([system, *state["messages"]])]}
+        messages = [system, *state["messages"]]
+        try:
+            response = model.invoke(messages)
+            usage = getattr(response, "usage_metadata", None) or {}
+            log.info("llm_call tokens_in=%s tokens_out=%s", usage.get("input_tokens"), usage.get("output_tokens"))
+            return {"messages": [response]}
+        except Exception as e:  # noqa: BLE001
+            # Some models occasionally invent a tool name (e.g. "set_address"); the provider then
+            # rejects the whole reply. Retry once, reminding the model of the exact tool names.
+            if "tool" not in str(e).lower():
+                raise
+            log.warning("model_tool_call_rejected", extra={"err": str(e)[:300]})
+            reminder = SystemMessage(
+                "Your previous attempt called a tool that does not exist. Use ONLY these exact tool names: "
+                + ", ".join(by_name) + "."
+            )
+            return {"messages": [model.invoke([*messages, reminder])]}
 
     def run_tools(state: MessagesState):
         # Run tool calls ONE AT A TIME: they share this turn's database session, and running
         # them in parallel (LangGraph's default ToolNode) corrupts the session.
         out = []
         for call in state["messages"][-1].tool_calls:
+            log.info("tool_call %s %s", call["name"], call["args"])
             tool = by_name.get(call["name"])
             try:
                 result = tool.invoke(call["args"]) if tool else f"Unknown tool '{call['name']}'."

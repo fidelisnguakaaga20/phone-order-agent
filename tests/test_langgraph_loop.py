@@ -15,7 +15,10 @@ class FakeModel:
         return self
 
     def invoke(self, _messages):
-        return self.replies.pop(0)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
 
 def test_two_tool_calls_in_one_message_run_safely(client, db, monkeypatch):
@@ -27,7 +30,7 @@ def test_two_tool_calls_in_one_message_run_safely(client, db, monkeypatch):
         ]),
         AIMessage("Added 2 pepperoni pizzas and a coke. What's the delivery address?"),
     ])
-    monkeypatch.setattr(conv, "get_chat_model", lambda: model)
+    monkeypatch.setattr(conv, "get_chat_models", lambda: [model])
 
     result = conv.handle_turn(db, "+15550003333", "whatsapp", "two pepperonis and a coke")
 
@@ -42,6 +45,19 @@ def test_bad_tool_arguments_are_reported_to_the_ai_not_crashing(client, db, monk
         AIMessage("", tool_calls=[{"name": "add_item", "args": {"wrong_arg": "x"}, "id": "c1"}]),
         AIMessage("Sorry, which item would you like?"),
     ])
-    monkeypatch.setattr(conv, "get_chat_model", lambda: model)
+    monkeypatch.setattr(conv, "get_chat_models", lambda: [model])
     result = conv.handle_turn(db, "+15550004444", "whatsapp", "something")
     assert result.reply == "Sorry, which item would you like?"
+
+
+def test_invented_tool_name_is_retried_not_failed(client, db, monkeypatch):
+    # Groq rejects a reply that calls a non-existent tool; the agent retries once with a reminder.
+    model = FakeModel([
+        RuntimeError("tool call validation failed: attempted to call tool 'set_address' which was not in request.tools"),
+        AIMessage("", tool_calls=[{"name": "set_delivery_address", "args": {"address": "4 Park Lane"}, "id": "c1"}]),
+        AIMessage("Delivering to 4 Park Lane. How would you like to pay?"),
+    ])
+    monkeypatch.setattr(conv, "get_chat_models", lambda: [model])
+    result = conv.handle_turn(db, "+15550005555", "whatsapp", "deliver to 4 Park Lane")
+    assert "4 Park Lane" in result.reply
+    assert db.query(Order).one().address == "4 Park Lane"
