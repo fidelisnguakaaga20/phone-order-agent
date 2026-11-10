@@ -1,13 +1,14 @@
-﻿# app/routes/twilio_whatsapp.py
-from fastapi import APIRouter, Request, Depends
-from fastapi.responses import Response
-from xml.sax.saxutils import escape
+﻿"""WhatsApp webhook: every incoming message is one conversation turn for that phone number."""
 import logging
+from xml.sax.saxutils import escape
 
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
+
+from app.agent.conversation import handle_turn
 from app.core.db import get_db
 from app.core.twilio_security import verify_twilio_request
-from app.services.order_service import handle_whatsapp_reply
 
 router = APIRouter(
     prefix="/twilio/whatsapp",
@@ -29,12 +30,11 @@ def twiml_message(text: str) -> Response:
 @router.post("/incoming")
 async def incoming(request: Request, db: Session = Depends(get_db)):
     form = await request.form()
-
-    from_number = str(form.get("From", "")).strip()   # usually "whatsapp:+1555..."
+    from_number = str(form.get("From", "")).strip()   # "whatsapp:+E164"
     body = str(form.get("Body", "")).strip()
-    message_sid = str(form.get("MessageSid", "")).strip()
+    log.info("whatsapp_incoming", extra={"sid": str(form.get("MessageSid", ""))})
 
-    log.info("whatsapp_incoming", extra={"from": from_number, "sid": message_sid, "body": body})
-
-    ok, reply = handle_whatsapp_reply(db, from_number, body)
-    return twiml_message(reply if reply else ("OK" if ok else "Unable to process."))
+    # The agent call is blocking (LLM + DB); run it in a worker thread so other customers aren't blocked.
+    from starlette.concurrency import run_in_threadpool
+    result = await run_in_threadpool(handle_turn, db, from_number, "whatsapp", body)
+    return twiml_message(result.reply)

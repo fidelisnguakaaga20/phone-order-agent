@@ -1,4 +1,4 @@
-﻿# app/services/whatsapp_service.py
+# app/services/whatsapp_service.py
 import logging
 import requests
 from requests.auth import HTTPBasicAuth
@@ -63,24 +63,3 @@ def send_whatsapp_message(to_phone: str, body: str) -> tuple[bool, str | None]:
     except Exception as e:
         log.exception("whatsapp_send_exception", extra={"err": str(e)})
         return False, str(e)
-
-
-def build_order_summary_message(order_payload: dict) -> str:
-    """
-    Human summary used for confirmation.
-    """
-    items = order_payload.get("items", [])
-    address = order_payload.get("address", "")
-    payment_method = order_payload.get("payment_method", "")
-    total_cents = int(order_payload.get("total_cents", 0))
-    total = f"${total_cents/100:.2f}"
-
-    lines = ["Order summary:"]
-    for it in items:
-        lines.append(f"- {it.get('qty')} x {it.get('name')}")
-    lines.append(f"Address: {address}")
-    lines.append(f"Payment: {payment_method}")
-    lines.append(f"Total: {total}")
-    lines.append("")
-    lines.append("Reply YES to confirm or NO to cancel.")
-    return "\n".join(lines)

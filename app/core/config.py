@@ -26,6 +26,21 @@ class Settings(BaseSettings):
     # Reject webhook requests that are not signed by Twilio (keep True outside local tests)
     TWILIO_VALIDATE_SIGNATURE: bool = True
 
+    # AI model used by the ordering agent. Switch provider in .env, no code changes:
+    #   LLM_PROVIDER=groq   + GROQ_API_KEY    (free tier, fast)   e.g. LLM_MODEL=qwen/qwen3.8-27b
+    #   LLM_PROVIDER=openai + OPENAI_API_KEY                      e.g. LLM_MODEL=gpt-4o-mini
+    LLM_PROVIDER: str = "groq"
+    LLM_MODEL: str = "qwen/qwen3.8-27b"
+    GROQ_API_KEY: str | None = None
+    OPENAI_API_KEY: str | None = None
+
+    # Phone call voice and speech recognition (Twilio <Say> / <Gather>)
+    TWILIO_VOICE: str = "Polly.Joanna-Neural"
+    TWILIO_SPEECH_MODEL: str = "phone_call"
+
+    # A conversation with no new message for this long starts fresh next time
+    SESSION_TIMEOUT_MINUTES: int = 120
+
     DB_HOST: str
     DB_PORT: int
     DB_NAME: str
