@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: phone_order_agent_postgres
+    environment:
+      POSTGRES_DB: phone_order_agent
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata_phone_order_agent:/var/lib/postgresql/data
+volumes:
+  pgdata_phone_order_agent:

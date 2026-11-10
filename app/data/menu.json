@@ -1,0 +1,10 @@
+{
+  "currency": "USD",
+  "items": [
+    {"name": "pepperoni pizza", "price_cents": 1500},
+    {"name": "margherita pizza", "price_cents": 1400},
+    {"name": "hawaiian pizza", "price_cents": 1600},
+    {"name": "coke", "price_cents": 300},
+    {"name": "water", "price_cents": 200}
+  ]
+}
