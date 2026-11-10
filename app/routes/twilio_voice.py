@@ -1,13 +1,19 @@
 ﻿from fastapi import APIRouter, Request, Depends
 from fastapi.responses import Response
+from xml.sax.saxutils import escape
 import logging
 
 from sqlalchemy.orm import Session
 from app.core.db import get_db
+from app.core.twilio_security import verify_twilio_request
 from app.services.order_service import process_speech_into_draft
 from app.core.config import settings  # ///
 
-router = APIRouter(prefix="/twilio/voice", tags=["twilio-voice"])
+router = APIRouter(
+    prefix="/twilio/voice",
+    tags=["twilio-voice"],
+    dependencies=[Depends(verify_twilio_request)],  # only accept requests signed by Twilio
+)
 log = logging.getLogger("twilio.voice")
 
 
@@ -66,7 +72,7 @@ async def gather(request: Request, db: Session = Depends(get_db)):
         if ok:
             xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="alice">{msg}</Say>
+  <Say voice="alice">{escape(msg)}</Say>
   <Hangup/>
 </Response>"""
             return twiml(xml)
@@ -74,7 +80,7 @@ async def gather(request: Request, db: Session = Depends(get_db)):
         # missing info -> ask again
         xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="alice">{msg}</Say>
+  <Say voice="alice">{escape(msg)}</Say>
   <Gather action="{_abs('/twilio/voice/gather')}" method="POST" input="speech" timeout="6" speechTimeout="auto">
     <Say voice="alice">Please try again.</Say>
   </Gather>

@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     TWILIO_ACCOUNT_SID: str | None = None
     TWILIO_AUTH_TOKEN: str | None = None
     TWILIO_WHATSAPP_FROM: str | None = None  # example: +14155238886 (or your approved sender)
+    # Reject webhook requests that are not signed by Twilio (keep True outside local tests)
+    TWILIO_VALIDATE_SIGNATURE: bool = True
 
     DB_HOST: str
     DB_PORT: int

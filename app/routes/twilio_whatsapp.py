@@ -1,21 +1,27 @@
 ﻿# app/routes/twilio_whatsapp.py
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import Response
+from xml.sax.saxutils import escape
 import logging
 
 from sqlalchemy.orm import Session
 from app.core.db import get_db
+from app.core.twilio_security import verify_twilio_request
 from app.services.order_service import handle_whatsapp_reply
 
-router = APIRouter(prefix="/twilio/whatsapp", tags=["twilio-whatsapp"])
+router = APIRouter(
+    prefix="/twilio/whatsapp",
+    tags=["twilio-whatsapp"],
+    dependencies=[Depends(verify_twilio_request)],  # only accept requests signed by Twilio
+)
 log = logging.getLogger("twilio.whatsapp")
 
 
 def twiml_message(text: str) -> Response:
-    # Twilio Messaging webhooks accept TwiML:
+    # Twilio Messaging webhooks accept TwiML. Escape the text so characters like & or < can't break the XML.
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Message>{text}</Message>
+  <Message>{escape(text)}</Message>
 </Response>"""
     return Response(content=xml, media_type="text/xml")
 

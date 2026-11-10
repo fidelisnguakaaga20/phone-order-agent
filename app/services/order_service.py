@@ -6,7 +6,7 @@ from typing import Tuple
 from sqlalchemy.orm import Session
 
 from app.models.customer import Customer
-from app.models.order import Order, OrderStatus
+from app.models.order import Order, OrderItem, OrderStatus
 from app.models.order_event import OrderEvent
 
 from app.services.menu_service import load_menu, menu_lookup
@@ -79,9 +79,13 @@ def update_draft_from_extraction(
     menu_prices: dict[str, int],
 ) -> dict:
 
+    # Replace the order lines with what was just extracted (prices copied from the menu now).
+    order.items.clear()
     total_cents = 0
     for it in extracted.items:
-        total_cents += int(menu_prices[it.name]) * int(it.qty)
+        unit = int(menu_prices[it.name])
+        order.items.append(OrderItem(name=it.name, qty=int(it.qty), unit_price_cents=unit))
+        total_cents += unit * int(it.qty)
 
     order.address = extracted.address
     order.payment_method = extracted.payment_method
@@ -170,38 +174,47 @@ def confirm_order(db: Session, order: Order) -> tuple[bool, str]:
     db.commit()
 
     _log_event(db, order.id, "ORDER_CONFIRMED", {"order_id": order.id})
+    send_confirmation_email(db, order)
+    return True, "Confirmed. Thank you! Your order has been placed."
 
-    # /// Idempotency guard for email
-    existing_email_event = (
-        db.query(OrderEvent)
-        .filter(
-            OrderEvent.order_id == order.id,
-            OrderEvent.event_type == "EMAIL_SENT",
-        )
-        .first()
-    )
 
-    if existing_email_event:
-        return True, "Confirmed. Email already sent."
-
-    payload = {
+def order_to_payload(order: Order) -> dict:
+    """Full order data used for the restaurant email (text + JSON file)."""
+    customer = order.customer
+    return {
         "order_id": order.id,
+        "status": order.status.value if hasattr(order.status, "value") else str(order.status),
         "customer_id": order.customer_id,
+        "customer_name": customer.name if customer else None,
+        "customer_phone": customer.phone_number if customer else None,
+        "items": [
+            {"name": it.name, "qty": it.qty, "unit_price_cents": it.unit_price_cents}
+            for it in order.items
+        ],
         "address": order.address,
         "payment_method": order.payment_method,
         "total_cents": order.total_cents,
+        "created_at": order.created_at.isoformat() if order.created_at else None,
     }
 
-    ok, info = send_order_email(payload)
 
-    _log_event(
-        db,
-        order.id,
-        "EMAIL_SENT",
-        {"ok": ok, "info": info},
+def send_confirmation_email(db: Session, order: Order) -> bool:
+    """
+    Sends the restaurant email at most once per order.
+    Only a successful send is recorded as EMAIL_SENT; failures are recorded as
+    EMAIL_FAILED so the email can be retried later instead of being lost.
+    """
+    already_sent = (
+        db.query(OrderEvent)
+        .filter(OrderEvent.order_id == order.id, OrderEvent.event_type == "EMAIL_SENT")
+        .first()
     )
+    if already_sent:
+        return True
 
-    return True, "Confirmed. Thank you! Your order has been placed."
+    ok, info = send_order_email(order_to_payload(order))
+    _log_event(db, order.id, "EMAIL_SENT" if ok else "EMAIL_FAILED", {"info": info})
+    return ok
 
 
 # =========================================================
