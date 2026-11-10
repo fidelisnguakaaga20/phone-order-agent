@@ -52,18 +52,29 @@ def scripted_agent(ctx, history):
     return [AIMessage(reply)]
 
 
+OUTBOX: list[tuple[str, str]] = []   # WhatsApp messages the app sent: (to, body)
+
+
 @pytest.fixture(autouse=True)
 def fake_ai_and_email(monkeypatch):
+    import app.routes.twilio_whatsapp as wa_route
     monkeypatch.setattr(conv, "run_agent", scripted_agent)
+    OUTBOX.clear()
+    monkeypatch.setattr(wa_route, "send_whatsapp_message", lambda to, body: (OUTBOX.append((to, body)), (True, "SM"))[1])
     sent = []
     monkeypatch.setattr(order_service, "send_order_email", lambda p: (sent.append(p), (True, "ok"))[1])
     return sent
 
 
 def wa(client, phone, body):
+    """Send a WhatsApp message like Twilio does; return the app's answer (sent back via the REST API)."""
+    before = len(OUTBOX)
     r = signed_post(client, "/twilio/whatsapp/incoming", {"From": "whatsapp:" + phone, "Body": body})
     assert r.status_code == 200, r.text
-    return r.text
+    assert "<Message>" not in r.text          # webhook only acknowledges
+    replies = [b for to, b in OUTBOX[before:] if to.endswith(phone)]
+    assert len(replies) == 1, OUTBOX[before:]
+    return replies[0]
 
 
 def place_full_order(client, phone=A, name="john smith"):
