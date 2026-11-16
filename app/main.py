@@ -10,6 +10,7 @@ from app.models import conversation, customer, order, order_event  # noqa: F401 
 
 from app.routes.twilio_voice import router as twilio_voice_router
 from app.routes.twilio_whatsapp import router as twilio_whatsapp_router
+from app.routes.voice_demo import router as voice_demo_router
 
 
 def _upgrade_schema() -> None:
@@ -43,3 +44,4 @@ def health():
 
 app.include_router(twilio_voice_router)
 app.include_router(twilio_whatsapp_router)
+app.include_router(voice_demo_router)

@@ -1,9 +1,10 @@
-﻿"""
+"""
 Voice webhooks: a phone call is a loop of
   Twilio listens (speech-to-text) -> agent replies -> Twilio speaks (text-to-speech) -> listens again.
 When the order is ready, the summary is sent to the caller's WhatsApp for YES/NO and the call ends.
 """
 import logging
+import re
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Request
@@ -16,6 +17,7 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.core.twilio_security import verify_twilio_request
 from app.models.order import Order
+from app.services.menu_service import load_menu
 from app.services.whatsapp_service import send_whatsapp_message
 
 router = APIRouter(
@@ -26,9 +28,32 @@ router = APIRouter(
 log = logging.getLogger("twilio.voice")
 
 
+def _caller_phone(form) -> str:
+    """
+    The caller's phone number. Real calls: From="+2348012345678".
+    Browser test calls (/voice-demo): From="client:p2348012345678" -> "+2348012345678".
+    """
+    frm = str(form.get("From", "")).strip()
+    m = re.fullmatch(r"client:p(\d{8,15})", frm)
+    return "+" + m.group(1) if m else frm
+
+
 def _abs(path: str) -> str:
     base = (settings.PUBLIC_BASE_URL or "").strip().rstrip("/")
     return f"{base}{path}" if base else path
+
+
+def _speech_hints() -> str:
+    """Menu item names plus common answers, so speech-to-text favors words this caller is likely to say."""
+    words = [it["name"] for it in load_menu()["items"]]
+    words += ["yes", "no", "that's all", "same as last time", "delivery", "pickup"]
+    return escape(", ".join(dict.fromkeys(words)), {'"': "&quot;"})
+
+
+def _gather_speech_attrs() -> str:
+    model = settings.TWILIO_SPEECH_MODEL
+    enhanced = ' enhanced="true"' if model == "phone_call" else ""  # Twilio's premium phone_call model
+    return f'speechModel="{escape(model)}"{enhanced} hints="{_speech_hints()}"'
 
 
 def _say(text: str) -> str:
@@ -40,7 +65,7 @@ def _listen(prompt: str) -> Response:
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Gather input="speech" action="{_abs('/twilio/voice/gather')}" method="POST"
-          speechTimeout="auto" speechModel="{settings.TWILIO_SPEECH_MODEL}" language="en-US" actionOnEmptyResult="true">
+          speechTimeout="auto" {_gather_speech_attrs()} language="en-US" actionOnEmptyResult="true">
     {_say(prompt)}
   </Gather>
 </Response>"""
@@ -59,7 +84,7 @@ def _end(text: str) -> Response:
 @router.post("/incoming")
 async def incoming(request: Request, db: Session = Depends(get_db)):
     form = await request.form()
-    caller = str(form.get("From", "")).strip()
+    caller = _caller_phone(form)
     greeting = await run_in_threadpool(start_call_greeting, db, caller)
     return _listen(greeting)
 
@@ -67,7 +92,7 @@ async def incoming(request: Request, db: Session = Depends(get_db)):
 @router.post("/gather")
 async def gather(request: Request, db: Session = Depends(get_db)):
     form = await request.form()
-    caller = str(form.get("From", "")).strip()
+    caller = _caller_phone(form)
     speech = str(form.get("SpeechResult") or "").strip()
 
     if not speech:

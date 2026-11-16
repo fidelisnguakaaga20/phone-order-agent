@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str | None = None
     OPENAI_API_KEY: str | None = None
 
+    # Browser test calls (/voice-demo page): talk to the voice agent from a laptop microphone through
+    # Twilio, without a phone number. Needs an API key + a TwiML App (see docs/BROWSER_CALL_TEST.md).
+    TWILIO_API_KEY_SID: str | None = None
+    TWILIO_API_KEY_SECRET: str | None = None
+    TWILIO_TWIML_APP_SID: str | None = None
+    DEMO_PAGE_KEY: str | None = None   # secret in the page URL; the page is disabled when empty
+
     # Phone call voice and speech recognition (Twilio <Say> / <Gather>)
     TWILIO_VOICE: str = "Polly.Joanna-Neural"
     TWILIO_SPEECH_MODEL: str = "phone_call"
